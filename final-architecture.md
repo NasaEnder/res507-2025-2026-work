@@ -26,25 +26,60 @@
 
 Parties vérifiées dans mon Lab 52 : Pod PostgreSQL séparé avec la PVC `quote-db-data`, référence au Secret, 3 réplicas de l'app, citation conservée après remplacement du Pod de la base.
 
-### Diagramme (pointillés = proposé)
+### Diagramme
+
+Traits pleins = vérifié dans mon Lab 52 · pointillés orange = **PROPOSÉ**.
 
 ```mermaid
-flowchart LR
-    U[Utilisateurs] --> ING[Ingress]:::proposed
-    ING --> SVC[Service quote-app]
-    SVC --> A1[Pod app nœud 1]
-    SVC --> A2[Pod app nœud 2]:::proposed
-    SVC --> A3[Pod app nœud 3]:::proposed
-    A1 --> DBS[Service quote-db]
-    A2 --> DBS
-    A3 --> DBS
-    DBS --> DB[Pod PostgreSQL]
-    DB --- PVC[(PVC)]
-    SEC[Secret] -.-> A1
-    SEC -.-> DB
-    DB --> BK[(Sauvegarde hors cluster)]:::proposed
+flowchart TB
+    USER["Utilisateurs - navigateur / clients API"]
 
-    classDef proposed stroke-dasharray: 5 5
+    subgraph INFRA["Infrastructure de production - plusieurs machines physiques ou cloud"]
+        LB["Load balancer + Ingress - HTTPS :443 - PROPOSÉ"]
+        subgraph CLUSTER["Cluster Kubernetes - 3 nœuds - namespace quote-lab"]
+            SVCAPP["Service quote-app - ClusterIP :80"]
+            SVCDB["Service quote-db - ClusterIP :5432"]
+            SECRET["Secret quote-db-secret - créé hors Git"]
+            CRON["CronJob backup - pg_dump chaque nuit - PROPOSÉ"]
+            RS["Deployment quote-app - 3 réplicas, RollingUpdate maxUnavailable 0, probes, limits"]
+
+            subgraph N1["Nœud 1 - VM Ubuntu, son propre noyau"]
+                APP1["Pod app 1 - quote-app :3000"]
+                DB["Pod postgres:18 - StatefulSet :5432"]
+            end
+            subgraph N2["Nœud 2 - VM Ubuntu - PROPOSÉ"]
+                APP2["Pod app 2 - quote-app :3000"]
+            end
+            subgraph N3["Nœud 3 - VM Ubuntu - PROPOSÉ"]
+                APP3["Pod app 3 - quote-app :3000"]
+            end
+
+            PVC[("PVC quote-db-data - StorageClass répliquée - PROPOSÉ")]
+        end
+    end
+
+    BACKUP[("Stockage objet hors cluster - autre site - PROPOSÉ")]
+
+    USER -->|"HTTPS"| LB
+    LB --> SVCAPP
+    SVCAPP --> APP1
+    SVCAPP --> APP2
+    SVCAPP --> APP3
+    RS -.->|"recrée les Pods en panne"| APP1
+    RS -.-> APP2
+    RS -.-> APP3
+    APP1 -->|"DATABASE_URL quote-db:5432"| SVCDB
+    APP2 --> SVCDB
+    APP3 --> SVCDB
+    SVCDB --> DB
+    DB -.->|"monte /var/lib/postgresql"| PVC
+    SECRET -.->|"env"| DB
+    SECRET -.->|"DATABASE_URL"| APP1
+    CRON -->|"lit"| DB
+    CRON -->|"envoie le dump"| BACKUP
+
+    classDef proposed stroke:#d97706,stroke-width:2px,stroke-dasharray: 5 5
+    class LB,CRON,PVC,BACKUP,APP2,APP3,N2,N3 proposed
 ```
 
 ## 3. Stratégie d'exploitation
